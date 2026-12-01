@@ -87,7 +87,7 @@ remove(){ local p; read -rp "Puerto adicional a eliminar: " p; [[ "$p" =~ ^[0-9]
 uninstall(){ echo -e "$Y Se eliminará exclusivamente BHTTP independiente.$N"; read -rp "Escribe ELIMINAR: " a; [[ "$a" == ELIMINAR ]] || return; systemctl disable --now bhttp.service 2>/dev/null || true; local f; for f in "$D"/bhttp-extra-*.service; do [[ -e "$f" ]] || continue; systemctl disable --now "$(basename "$f")" 2>/dev/null || true; rm -f "$f"; done; rm -f "$D/bhttp.service"; rm -rf "$D/bhttp.service.d" /etc/bhttp; rm -f /usr/local/bin/superflash-bhttp-server /usr/local/bin/superflash-bhttp-manager /usr/local/bin/bhttp; systemctl daemon-reload; echo "BHTTP propio eliminado. Otros servicios intactos."; exit 0; }
 optimize(){ mkdir -p "$D/bhttp.service.d"; printf '[Service]\nLimitNOFILE=262144\nTasksMax=8192\nRestartSec=2\n' > "$D/bhttp.service.d/10-performance.conf"; systemctl daemon-reload; systemctl restart bhttp.service; echo "Optimización aplicada solo a bhttp.service; sin cambios globales de red."; }
 dashboard(){
- load || { printf '\\n%s\\n' "${R}No se pudo leer $F${N}"; return; }
+ load || { printf '\n%s\n' "${R}No se pudo leer $F${N}"; return; }
  local st en pid listener boot profile extra_file extra_port extra_backend extra_state extra_pid
  st="$(systemctl is-active bhttp.service 2>/dev/null || true)"
  en="$(systemctl is-enabled bhttp.service 2>/dev/null || true)"
@@ -98,49 +98,48 @@ dashboard(){
  boot="NO"; [[ "$en" == enabled ]] && boot="SI"
  profile="ESTANDAR"; [[ -f "$D/bhttp.service.d/10-performance.conf" ]] && profile="HIGH PERFORMANCE"
  clear 2>/dev/null || true
- printf '\\n%b╔══════════════════════════════════════════════════════════════════════╗%b\\n' "$C" "$N"
- printf '%b║                 ANTONIO MX | GESTOR BHTTP INDEPENDIENTE               ║%b\\n' "$C" "$N"
- printf '%b╠══════════════════════════════════════════════════════════════════════╣%b\\n' "$C" "$N"
+ printf '\n%b╔══════════════════════════════════════════════════════════════════════╗%b\n' "$C" "$N"
+ printf '%b║                 ANTONIO MX | GESTOR BHTTP INDEPENDIENTE               ║%b\n' "$C" "$N"
+ printf '%b╠══════════════════════════════════════════════════════════════════════╣%b\n' "$C" "$N"
  if [[ "$st" == active ]]; then
-   printf '%b║  ESTADO DEL SERVICIO :%b %-12s %bPID:%b %-10s %b║%b\\n' "$C" "$G" "● ACTIVO" "$C" "$G" "$pid" "$C" "$N"
+   printf '%b║  ESTADO DEL SERVICIO :%b %-12s %bPID:%b %-10s %b║%b\n' "$C" "$G" "● ACTIVO" "$C" "$G" "$pid" "$C" "$N"
  else
-   printf '%b║  ESTADO DEL SERVICIO :%b %-12s %bPID:%b %-10s %b║%b\\n' "$C" "$R" "● INACTIVO" "$C" "$Y" "$pid" "$C" "$N"
+   printf '%b║  ESTADO DEL SERVICIO :%b %-12s %bPID:%b %-10s %b║%b\n' "$C" "$R" "● INACTIVO" "$C" "$Y" "$pid" "$C" "$N"
  fi
- printf '%b║  LISTENER PRINCIPAL  :%b %-12s %bINICIO AUTOMÁTICO:%b %-5s %b║%b\\n' "$C" "$([[ "$listener" == ACTIVO ]] && echo "$G" || echo "$R")" "$listener" "$C" "$([[ "$boot" == SI ]] && echo "$G" || echo "$R")" "$boot" "$C" "$N"
- printf '%b╠════════════════════════════════ CONFIGURACIÓN ════════════════════════╣%b\\n' "$C" "$N"
- printf '%b║  BHTTP PRINCIPAL     :%b %-8s %bBACKEND SSH:%b 127.0.0.1:%-8s %b║%b\\n' "$C" "$Y" "$BHTTP_PORT" "$C" "$Y" "$BACKEND_PORT" "$C" "$N"
- printf '%b║  TTL DE SESIÓN       :%b %-8s %bSESIONES MÁXIMAS:%b %-8s %b║%b\\n' "$C" "$Y" "$SESSION_TTL" "$C" "$Y" "$MAX_SESSIONS" "$C" "$N"
- printf '%b║  PERFIL              :%b %-54s %b║%b\\n' "$C" "$M" "$profile" "$C" "$N"
- printf '%b║  ARCHIVO DE CONFIG   :%b %-54s %b║%b\\n' "$C" "$Y" "$F" "$C" "$N"
- printf '%b╠════════════════════════ PUERTOS ADICIONALES ═════════════════════════╣%b\\n' "$C" "$N"
+ printf '%b║  LISTENER PRINCIPAL  :%b %-12s %bINICIO AUTOMÁTICO:%b %-5s %b║%b\n' "$C" "$([[ "$listener" == ACTIVO ]] && echo "$G" || echo "$R")" "$listener" "$C" "$([[ "$boot" == SI ]] && echo "$G" || echo "$R")" "$boot" "$C" "$N"
+ printf '%b╠════════════════════════════════ CONFIGURACIÓN ════════════════════════╣%b\n' "$C" "$N"
+ printf '%b║  BHTTP PRINCIPAL     :%b %-8s %bBACKEND SSH:%b 127.0.0.1:%-8s %b║%b\n' "$C" "$Y" "$BHTTP_PORT" "$C" "$Y" "$BACKEND_PORT" "$C" "$N"
+ printf '%b║  TTL DE SESIÓN       :%b %-8s %bSESIONES MÁXIMAS:%b %-8s %b║%b\n' "$C" "$Y" "$SESSION_TTL" "$C" "$Y" "$MAX_SESSIONS" "$C" "$N"
+ printf '%b║  PERFIL              :%b %-54s %b║%b\n' "$C" "$M" "$profile" "$C" "$N"
+ printf '%b║  ARCHIVO DE CONFIG   :%b %-54s %b║%b\n' "$C" "$Y" "$F" "$C" "$N"
+ printf '%b╠════════════════════════ PUERTOS ADICIONALES ═════════════════════════╣%b\n' "$C" "$N"
  local found=0
  for extra_file in /etc/bhttp/extra-*.conf; do
    [[ -f "$extra_file" ]] || continue
    found=1
-   unset EXTRA_PORT EXTRA_BACKEND SESSION_TTL MAX_SESSIONS
-   . "$extra_file"
-   extra_port="${EXTRA_PORT:-?}"; extra_backend="${EXTRA_BACKEND:-?}"
+   extra_port="$(. "$extra_file"; printf '%s' "${EXTRA_PORT:-?}")"
+   extra_backend="$(. "$extra_file"; printf '%s' "${EXTRA_BACKEND:-?}")"
    extra_state="INACTIVO"; extra_pid="—"
    if [[ "$extra_port" =~ ^[0-9]+$ ]]; then
      ss -H -ltn "sport = :$extra_port" 2>/dev/null | grep -q . && extra_state="ACTIVO"
      extra_pid="$(systemctl show -p MainPID --value "bhttp-extra-$extra_port.service" 2>/dev/null || echo 0)"
    fi
-   printf '  %b%-7s%b -> SSH 127.0.0.1:%-5s | %-8s | PID %s\\n' "$Y" "$extra_port" "$N" "$extra_backend" "$extra_state" "$extra_pid"
+   printf '  %b%-7s%b -> SSH 127.0.0.1:%-5s | %-8s | PID %s\n' "$Y" "$extra_port" "$N" "$extra_backend" "$extra_state" "$extra_pid"
  done
- [[ "$found" == 1 ]] || printf '  %bSin puertos adicionales configurados%b\\n' "$Y" "$N"
- printf '%b╠══════════════════════════════ MENÚ ══════════════════════════════════╣%b\\n' "$C" "$N"
- printf '  %b[1]%b Desinstalar y eliminar BHTTP independiente\\n' "$Y" "$N"
- printf '  %b[2]%b Iniciar / Reiniciar servicio\\n' "$Y" "$N"
- printf '  %b[3]%b Detener servicio\\n' "$Y" "$N"
- printf '  %b[4]%b Cambiar puerto BHTTP principal\\n' "$Y" "$N"
- printf '  %b[5]%b Cambiar puerto SSH backend\\n' "$Y" "$N"
- printf '  %b[6]%b Agregar puerto adicional BHTTP\\n' "$Y" "$N"
- printf '  %b[7]%b Eliminar puerto adicional BHTTP\\n' "$Y" "$N"
- printf '  %b[8]%b Ajustar máximo de sesiones\\n' "$Y" "$N"
- printf '  %b[9]%b Reaplicar optimización del servicio\\n' "$Y" "$N"
- printf '  %b[10]%b Autoprueba completa\\n' "$Y" "$N"
- printf '  %b[0]%b Volver / Salir\\n' "$Y" "$N"
- printf '%b╚══════════════════════════════════════════════════════════════════════╝%b\\n' "$C" "$N"
+ [[ "$found" == 1 ]] || printf '  %bSin puertos adicionales configurados%b\n' "$Y" "$N"
+ printf '%b╠══════════════════════════════ MENÚ ══════════════════════════════════╣%b\n' "$C" "$N"
+ printf '  %b[1]%b Desinstalar y eliminar BHTTP independiente\n' "$Y" "$N"
+ printf '  %b[2]%b Iniciar / Reiniciar servicio\n' "$Y" "$N"
+ printf '  %b[3]%b Detener servicio\n' "$Y" "$N"
+ printf '  %b[4]%b Cambiar puerto BHTTP principal\n' "$Y" "$N"
+ printf '  %b[5]%b Cambiar puerto SSH backend\n' "$Y" "$N"
+ printf '  %b[6]%b Agregar puerto adicional BHTTP\n' "$Y" "$N"
+ printf '  %b[7]%b Eliminar puerto adicional BHTTP\n' "$Y" "$N"
+ printf '  %b[8]%b Ajustar máximo de sesiones\n' "$Y" "$N"
+ printf '  %b[9]%b Reaplicar optimización del servicio\n' "$Y" "$N"
+ printf '  %b[10]%b Autoprueba completa\n' "$Y" "$N"
+ printf '  %b[0]%b Volver / Salir\n' "$Y" "$N"
+ printf '%b╚══════════════════════════════════════════════════════════════════════╝%b\n' "$C" "$N"
 }
 while true; do
  dashboard
