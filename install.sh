@@ -88,7 +88,7 @@ uninstall(){ echo -e "$Y Se eliminará exclusivamente BHTTP independiente.$N"; r
 optimize(){ mkdir -p "$D/bhttp.service.d"; printf '[Service]\nLimitNOFILE=262144\nTasksMax=8192\nRestartSec=2\n' > "$D/bhttp.service.d/10-performance.conf"; systemctl daemon-reload; systemctl restart bhttp.service; echo "Optimización aplicada solo a bhttp.service; sin cambios globales de red."; }
 dashboard(){
  load || { printf '\n%s\n' "${R}No se pudo leer $F${N}"; return; }
- local st en pid listener boot profile extra_file extra_port extra_backend extra_state extra_pid
+ local st en pid listener boot profile nofile tasks extra_file extra_port extra_backend extra_state extra_pid
  st="$(systemctl is-active bhttp.service 2>/dev/null || true)"
  en="$(systemctl is-enabled bhttp.service 2>/dev/null || true)"
  pid="$(systemctl show -p MainPID --value bhttp.service 2>/dev/null || echo 0)"
@@ -96,7 +96,9 @@ dashboard(){
  listener="INACTIVO"
  ss -H -ltn "sport = :$BHTTP_PORT" 2>/dev/null | grep -q . && listener="ACTIVO"
  boot="NO"; [[ "$en" == enabled ]] && boot="SI"
- profile="ESTANDAR"; [[ -f "$D/bhttp.service.d/10-performance.conf" ]] && profile="HIGH PERFORMANCE"
+ nofile="$(systemctl show -p LimitNOFILE --value bhttp.service 2>/dev/null || echo 0)"
+ tasks="$(systemctl show -p TasksMax --value bhttp.service 2>/dev/null || echo 0)"
+ profile="ESTANDAR"; if [[ "$nofile" =~ ^[0-9]+$ && "$tasks" =~ ^[0-9]+$ ]] && (( nofile >= 262144 && tasks >= 8192 )); then profile="HIGH PERFORMANCE"; fi
  clear 2>/dev/null || true
  printf '\n%b╔══════════════════════════════════════════════════════════════════════╗%b\n' "$C" "$N"
  printf '%b║                 ANTONIO MX | GESTOR BHTTP INDEPENDIENTE               ║%b\n' "$C" "$N"
@@ -111,6 +113,7 @@ dashboard(){
  printf '%b║  BHTTP PRINCIPAL     :%b %-8s %bBACKEND SSH:%b 127.0.0.1:%-8s %b║%b\n' "$C" "$Y" "$BHTTP_PORT" "$C" "$Y" "$BACKEND_PORT" "$C" "$N"
  printf '%b║  TTL DE SESIÓN       :%b %-8s %bSESIONES MÁXIMAS:%b %-8s %b║%b\n' "$C" "$Y" "$SESSION_TTL" "$C" "$Y" "$MAX_SESSIONS" "$C" "$N"
  printf '%b║  PERFIL              :%b %-54s %b║%b\n' "$C" "$M" "$profile" "$C" "$N"
+ printf '%b║  LÍMITES DEL SERVICIO:%b NOFILE=%-10s TASKS=%-10s %b║%b\n' "$C" "$Y" "$nofile" "$tasks" "$C" "$N"
  printf '%b║  ARCHIVO DE CONFIG   :%b %-54s %b║%b\n' "$C" "$Y" "$F" "$C" "$N"
  printf '%b╠════════════════════════ PUERTOS ADICIONALES ═════════════════════════╣%b\n' "$C" "$N"
  local found=0
