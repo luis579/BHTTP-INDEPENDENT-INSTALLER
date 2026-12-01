@@ -1,93 +1,120 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Antonio MX - Independent BHTTP installer
-# Only redistribute/use the engine if you have permission from its owner.
+# Antonio MX - BHTTP independent installer
+# Ubuntu/Debian x86_64. Downloads the two original release assets and verifies SHA-256.
 
-RELEASE_URL="${BHTTP_BINARY_URL:-}"
-EXPECTED_SHA256="${BHTTP_SHA256:-}"
-INSTALL_BIN="/usr/local/bin/superflash-bhttp-server"
-CONFIG_DIR="/etc/bhttp"
-CONFIG_FILE="${CONFIG_DIR}/config"
-SERVICE_FILE="/etc/systemd/system/bhttp.service"
-MANAGER="/usr/local/bin/bhttp"
+readonly RELEASE_BASE="https://github.com/luis579/BHTTP-INDEPENDENT-INSTALLER/releases/download/v1.0.0"
+readonly SERVER_URL="${RELEASE_BASE}/superflash-bhttp-server"
+readonly MANAGER_URL="${RELEASE_BASE}/superflash-bhttp-manager"
+readonly SERVER_SHA256="6c539261249d79dd49f3ef0564bfd08f4c9bfcef7086eea36d645e027200e039"
+readonly MANAGER_SHA256="65b7bbbedd9c0e52e2fdbd0c9f1d43f7bbad78dc2351ccdace140e46305a481a"
 
-RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
-CYAN='\033[0;36m'; NC='\033[0m'
+readonly BIN_DIR="/usr/local/bin"
+readonly SERVER_BIN="${BIN_DIR}/superflash-bhttp-server"
+readonly MANAGER_BIN="${BIN_DIR}/superflash-bhttp-manager"
+readonly CONFIG_DIR="/etc/bhttp"
+readonly CONFIG_FILE="${CONFIG_DIR}/config"
+readonly SERVICE_FILE="/etc/systemd/system/bhttp.service"
+readonly MENU_BIN="${BIN_DIR}/bhttp"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+log() { echo -e "${CYAN}[BHTTP]${NC} $*"; }
+ok() { echo -e "${GREEN}[OK]${NC} $*"; }
+warn() { echo -e "${YELLOW}[AVISO]${NC} $*"; }
+die() { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 
 need_root() {
-  [[ $EUID -eq 0 ]] || { echo "Ejecuta como root: sudo $0"; exit 1; }
+  [[ "${EUID}" -eq 0 ]] || die "Ejecuta como root: sudo bash install.sh"
 }
-banner() {
-  echo -e "${CYAN}"
-  echo "╔══════════════════════════════════════════════╗"
-  echo "║       ANTONIO MX - BHTTP INSTALLER          ║"
-  echo "║          INSTALADOR INDEPENDIENTE           ║"
-  echo "╚══════════════════════════════════════════════╝"
-  echo -e "${NC}"
-}
-check_os_arch() {
-  [[ -r /etc/os-release ]] || { echo "No se detecta Ubuntu/Debian."; exit 1; }
-  . /etc/os-release
-  case "${ID:-}" in ubuntu|debian) ;; *) echo "Sistema no compatible: ${ID:-desconocido}"; exit 1 ;; esac
-  case "$(uname -m)" in x86_64|amd64) ;; *) echo "Este binario solo está preparado para x86_64/amd64."; exit 1 ;; esac
-}
-install_dependencies() {
-  apt-get update -y
-  apt-get install -y curl ca-certificates
-}
-download_binary() {
-  if [[ -z "$RELEASE_URL" || -z "$EXPECTED_SHA256" ||
-        "$RELEASE_URL" == "REPLACE_WITH_RELEASE_ASSET_URL" ||
-        "$EXPECTED_SHA256" == "REPLACE_WITH_SHA256" ]]; then
-    echo -e "${YELLOW}Configura BHTTP_BINARY_URL y BHTTP_SHA256 antes de instalar.${NC}"
-    echo "Ejemplo:"
-    echo "  BHTTP_BINARY_URL='https://github.com/USUARIO/REPO/releases/download/v1.0.0/superflash-bhttp-server' \\"
-    echo "  BHTTP_SHA256='HASH_SHA256_DEL_BINARIO' sudo -E bash $0"
-    exit 2
-  fi
 
-  local tmp
-  tmp="$(mktemp)"
-  trap 'rm -f "$tmp"' EXIT
-  curl -fL --retry 3 --connect-timeout 15 "$RELEASE_URL" -o "$tmp"
-  echo "${EXPECTED_SHA256}  ${tmp}" | sha256sum -c -
-  install -m 0755 "$tmp" "$INSTALL_BIN"
-  "$INSTALL_BIN" --self-test
-  "$INSTALL_BIN" --version
+check_platform() {
+  [[ -r /etc/os-release ]] || die "No se pudo identificar el sistema operativo."
+  . /etc/os-release
+  case "${ID:-}" in
+    ubuntu|debian) ;;
+    *) die "Sistema no compatible: ${PRETTY_NAME:-${ID:-desconocido}}. Se requiere Ubuntu/Debian." ;;
+  esac
+  case "$(uname -m)" in
+    x86_64|amd64) ;;
+    *) die "Arquitectura no compatible: $(uname -m). Los binarios publicados son x86_64." ;;
+  esac
+  command -v systemctl >/dev/null 2>&1 || die "Se requiere systemd."
 }
-write_config() {
-  mkdir -p "$CONFIG_DIR"
+
+install_dependencies() {
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y
+  apt-get install -y ca-certificates curl coreutils iproute2
+}
+
+download_verified() {
+  local url="$1" expected="$2" destination="$3" temp
+  temp="$(mktemp)"
+  if ! curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 "$url" -o "$temp"; then
+    rm -f "$temp"
+    die "No se pudo descargar: $url"
+  fi
+  echo "${expected}  ${temp}" | sha256sum -c - >/dev/null || {
+    rm -f "$temp"
+    die "SHA-256 incorrecto para ${destination}. No se instaló el archivo."
+  }
+  install -m 0755 "$temp" "$destination"
+  rm -f "$temp"
+  ok "Descargado y verificado: ${destination}"
+}
+
+valid_port() {
+  [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 1 && $1 <= 65535 ))
+}
+
+port_in_use() {
+  ss -H -ltn "sport = :$1" 2>/dev/null | grep -q .
+}
+
+configure_values() {
+  local bhttp_port backend_port ttl max_sessions
   if [[ -f "$CONFIG_FILE" ]]; then
-    echo "Configuración existente conservada: $CONFIG_FILE"
+    warn "Se conserva la configuración existente: $CONFIG_FILE"
     return
   fi
 
-  local port backend ttl sessions
-  read -rp "Puerto BHTTP [80]: " port
-  port="${port:-80}"
-  read -rp "Puerto SSH destino [22]: " backend
-  backend="${backend:-22}"
-  read -rp "TTL de sesión [180]: " ttl
+  echo
+  read -rp "Puerto de escucha BHTTP [80]: " bhttp_port
+  bhttp_port="${bhttp_port:-80}"
+  read -rp "Puerto SSH de destino [22]: " backend_port
+  backend_port="${backend_port:-22}"
+  read -rp "TTL de sesión en segundos [180]: " ttl
   ttl="${ttl:-180}"
-  read -rp "Máximo de sesiones [1024]: " sessions
-  sessions="${sessions:-1024}"
+  read -rp "Máximo de sesiones [1024]: " max_sessions
+  max_sessions="${max_sessions:-1024}"
 
-  for value in "$port" "$backend" "$ttl" "$sessions"; do
-    [[ "$value" =~ ^[0-9]+$ ]] || { echo "Valor numérico inválido."; exit 1; }
-  done
-  (( port >= 1 && port <= 65535 )) || { echo "Puerto BHTTP inválido."; exit 1; }
-  (( backend >= 1 && backend <= 65535 )) || { echo "Puerto SSH inválido."; exit 1; }
-  (( ttl >= 1 && sessions >= 1 )) || { echo "TTL/sesiones deben ser mayores que cero."; exit 1; }
+  valid_port "$bhttp_port" || die "Puerto BHTTP inválido."
+  valid_port "$backend_port" || die "Puerto SSH inválido."
+  [[ "$ttl" =~ ^[0-9]+$ ]] && (( ttl > 0 )) || die "TTL inválido."
+  [[ "$max_sessions" =~ ^[0-9]+$ ]] && (( max_sessions > 0 )) || die "Máximo de sesiones inválido."
 
+  if port_in_use "$bhttp_port"; then
+    warn "El puerto $bhttp_port ya está ocupado."
+    ss -ltnp "sport = :$bhttp_port" || true
+    die "Elige un puerto libre y vuelve a ejecutar el instalador. No se detendrá ningún servicio existente."
+  fi
+
+  install -d -m 0755 "$CONFIG_DIR"
   cat > "$CONFIG_FILE" <<EOF
-BHTTP_PORT=${port}
-BACKEND_PORT=${backend}
-SESSION_TTL=${ttl}
-MAX_SESSIONS=${sessions}
+BHTTP_PORT=$bhttp_port
+BACKEND_PORT=$backend_port
+SESSION_TTL=$ttl
+MAX_SESSIONS=$max_sessions
 EOF
   chmod 0600 "$CONFIG_FILE"
 }
+
 write_service() {
   cat > "$SERVICE_FILE" <<'EOF'
 [Unit]
@@ -111,87 +138,98 @@ OOMScoreAdjust=-300
 [Install]
 WantedBy=multi-user.target
 EOF
+  chmod 0644 "$SERVICE_FILE"
 }
-write_manager() {
-  cat > "$MANAGER" <<'EOF'
+
+write_menu() {
+  cat > "$MENU_BIN" <<'EOF'
 #!/usr/bin/env bash
-set -e
+set -Eeuo pipefail
 SERVICE="bhttp.service"
-CONFIG="/etc/bhttp/config"
-menu() {
-  clear 2>/dev/null || true
-  echo "╔══════════════════════════════════════════════╗"
-  echo "║          ANTONIO MX - BHTTP                 ║"
-  echo "╠══════════════════════════════════════════════╣"
-  echo "║  1) Instalar / reparar servicio             ║"
-  echo "║  2) Iniciar servicio                        ║"
-  echo "║  3) Detener servicio                        ║"
-  echo "║  4) Reiniciar servicio                      ║"
-  echo "║  5) Estado                                  ║"
-  echo "║  6) Ver logs                                ║"
-  echo "║  7) Configurar puertos                      ║"
-  echo "║  8) Self-test del binario                   ║"
-  echo "║  9) Desinstalar servicio                    ║"
-  echo "║  0) Salir                                   ║"
-  echo "╚══════════════════════════════════════════════╝"
-}
-install_service() {
-  [[ -x /usr/local/bin/superflash-bhttp-server ]] || { echo "No está instalado el binario."; return; }
-  [[ -f "$CONFIG" ]] || { echo "No existe $CONFIG"; return; }
-  systemctl daemon-reload
-  systemctl enable --now "$SERVICE"
-  echo "Servicio instalado y habilitado."
-}
+SERVER="/usr/local/bin/superflash-bhttp-server"
+MANAGER="/usr/local/bin/superflash-bhttp-manager"
+
 while true; do
-  menu
-  read -rp "Selecciona: " opt
-  case "$opt" in
-    1) install_service ;;
-    2) systemctl start "$SERVICE" ;;
-    3) systemctl stop "$SERVICE" ;;
-    4) systemctl restart "$SERVICE" ;;
-    5) systemctl status "$SERVICE" --no-pager ;;
-    6) journalctl -u "$SERVICE" -n 80 --no-pager ;;
+  clear 2>/dev/null || true
+  echo "╔════════════════════════════════════════════════════╗"
+  echo "║             ANTONIO MX - BHTTP                     ║"
+  echo "╠════════════════════════════════════════════════════╣"
+  echo "║  1) Iniciar servicio                               ║"
+  echo "║  2) Detener servicio                               ║"
+  echo "║  3) Reiniciar servicio                             ║"
+  echo "║  4) Estado del servicio                            ║"
+  echo "║  5) Ver logs                                       ║"
+  echo "║  6) Self-test del motor                            ║"
+  echo "║  7) Abrir administrador original                  ║"
+  echo "║  8) Ver configuración                              ║"
+  echo "║  0) Salir                                          ║"
+  echo "╚════════════════════════════════════════════════════╝"
+  read -rp "Selecciona una opción: " option
+  case "$option" in
+    1) systemctl start "$SERVICE" ;;
+    2) systemctl stop "$SERVICE" ;;
+    3) systemctl restart "$SERVICE" ;;
+    4) systemctl status "$SERVICE" --no-pager || true ;;
+    5) journalctl -u "$SERVICE" -n 100 --no-pager ;;
+    6) "$SERVER" --self-test ;;
     7)
-       if [[ -f "$CONFIG" ]]; then
-         cp -a "$CONFIG" "${CONFIG}.backup.$(date +%Y%m%d-%H%M%S)"
-         EDITOR="${EDITOR:-nano}"
-         command -v "$EDITOR" >/dev/null 2>&1 || EDITOR=vi
-         "$EDITOR" "$CONFIG"
-         systemctl restart "$SERVICE"
-       else echo "No existe configuración."; fi ;;
-    8) /usr/local/bin/superflash-bhttp-server --self-test ;;
-    9)
-       read -rp "¿Desinstalar servicio y configuración? (s/N): " confirm
-       if [[ "$confirm" =~ ^[sS]$ ]]; then
-         systemctl disable --now "$SERVICE" 2>/dev/null || true
-         rm -f /etc/systemd/system/bhttp.service
-         systemctl daemon-reload
-         echo "Servicio eliminado. Binario/configuración se conservan."
-       fi ;;
+       if [[ -x "$MANAGER" ]]; then
+         "$MANAGER"
+       else
+         echo "No se encontró el administrador original."
+       fi
+       ;;
+    8) cat /etc/bhttp/config ;;
     0) exit 0 ;;
     *) echo "Opción inválida." ;;
   esac
   echo
-  read -rp "Enter para continuar..." _
+  read -rp "Presiona Enter para continuar..." _
 done
 EOF
-  chmod 0755 "$MANAGER"
+  chmod 0755 "$MENU_BIN"
 }
+
 main() {
   need_root
-  check_os_arch
-  banner
+  check_platform
+  echo -e "${CYAN}"
+  echo "╔════════════════════════════════════════════════════╗"
+  echo "║       ANTONIO MX - INSTALADOR BHTTP 1.0.0         ║"
+  echo "║          MOTOR + ADMINISTRADOR ORIGINAL            ║"
+  echo "╚════════════════════════════════════════════════════╝"
+  echo -e "${NC}"
+
+  if systemctl is-active --quiet bhttp.service; then
+    die "Ya existe un servicio bhttp.service activo. No se modificó."
+  fi
+
   install_dependencies
-  download_binary
-  write_config
+  install -d -m 0755 "$BIN_DIR" "$CONFIG_DIR"
+  download_verified "$SERVER_URL" "$SERVER_SHA256" "$SERVER_BIN"
+  download_verified "$MANAGER_URL" "$MANAGER_SHA256" "$MANAGER_BIN"
+
+  "$SERVER_BIN" --self-test
+  "$SERVER_BIN" --version
+  configure_values
   write_service
-  write_manager
+  write_menu
+
   systemctl daemon-reload
   systemctl enable --now bhttp.service
+
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    # Add only the selected BHTTP TCP port; do not alter other firewall rules.
+    . "$CONFIG_FILE"
+    ufw allow "${BHTTP_PORT}/tcp" || warn "No se pudo añadir la regla UFW automáticamente."
+  fi
+
   echo
-  echo -e "${GREEN}Instalación completada.${NC}"
-  echo "Administración: bhttp"
-  systemctl status bhttp.service --no-pager || true
+  ok "Instalación terminada."
+  echo "Comando de administración: bhttp"
+  echo "Servicio: bhttp.service"
+  echo "Configuración: $CONFIG_FILE"
+  systemctl --no-pager --full status bhttp.service || true
 }
+
 main "$@"
