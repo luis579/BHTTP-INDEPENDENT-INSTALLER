@@ -1,70 +1,66 @@
 # Antonio MX - BHTTP Independent Installer
 
-Instalador independiente para Ubuntu/Debian x86_64 con systemd.
+Instalador independiente para VPS Ubuntu/Debian x86_64. Descarga desde el Release oficial los dos binarios originales, verifica sus SHA-256 y configura el servicio systemd.
 
-> **Aviso de distribución:** el motor BHTTP no se incluye en este repositorio. Solo publiques o distribuyas el ejecutable si tienes autorización de su titular.
+## Instalación rápida en una VPS nueva
 
-## Qué instala
-
-- Ejecutable en `/usr/local/bin/superflash-bhttp-server`
-- Configuración en `/etc/bhttp/config`
-- Servicio systemd `bhttp.service`
-- Administrador interactivo `/usr/local/bin/bhttp`
-
-## Requisitos
-
-- Ubuntu o Debian x86_64/amd64
-- systemd y acceso root
-- URL de un binario BHTTP autorizado, publicado como Release asset
-- SHA256 exacto de ese binario
-
-## Instalación
-
-Clona el repositorio:
+Ejecuta como root:
 
 ```bash
-apt-get update && apt-get install -y git
-git clone https://github.com/luis579/BHTTP-INDEPENDENT-INSTALLER.git
-cd BHTTP-INDEPENDENT-INSTALLER
+apt-get update && apt-get install -y curl
+curl -fsSL -o install-bhttp.sh https://raw.githubusercontent.com/luis579/BHTTP-INDEPENDENT-INSTALLER/main/install.sh
+bash install-bhttp.sh
 ```
 
-Ejecuta el instalador indicando la URL del asset y su checksum:
+El instalador descarga automáticamente los assets de la versión `v1.0.0`:
+
+- `superflash-bhttp-server`
+- `superflash-bhttp-manager`
+
+Verifica las huellas SHA-256 antes de instalar los binarios. También ejecuta el self-test del motor antes de activar el servicio.
+
+## Requisitos y configuración
+
+- Ubuntu o Debian x86_64/amd64 con systemd.
+- Acceso root.
+- Conexión a Internet para descargar los binarios.
+- Puerto TCP de escucha libre.
+- Servicio SSH disponible en el puerto backend configurado.
+
+Durante la instalación se solicitan:
+- Puerto BHTTP (por defecto 80).
+- Puerto backend SSH (por defecto 22).
+- TTL de sesión (por defecto 180 segundos).
+- Máximo de sesiones (por defecto 1024).
+
+Si el puerto de escucha está ocupado, el instalador se detiene sin cerrar ni modificar el proceso que lo utiliza. Si UFW está activo, intenta permitir únicamente el puerto TCP BHTTP seleccionado.
+
+## Archivos instalados
+
+- Motor: `/usr/local/bin/superflash-bhttp-server`
+- Administrador original: `/usr/local/bin/superflash-bhttp-manager`
+- Menú de administración: `/usr/local/bin/bhttp`
+- Configuración: `/etc/bhttp/config`
+- Servicio systemd: `bhttp.service`
+
+## Administración
 
 ```bash
-BHTTP_BINARY_URL='URL_DEL_ASSET_AUTORIZADO' \
-BHTTP_SHA256='SHA256_DE_64_CARACTERES' \
-sudo -E bash install.sh
+bhttp
+systemctl status bhttp --no-pager
+journalctl -u bhttp -f
 ```
 
-El instalador valida el SHA256 y ejecuta `--self-test` antes de activar el servicio.
+El menú permite iniciar, detener, reiniciar y consultar el servicio, ver logs, ejecutar el self-test y abrir el administrador original.
 
-## Valores iniciales
-
-- Puerto BHTTP: 80
-- Backend SSH: 22
-- TTL de sesión: 180 segundos
-- Máximo de sesiones: 1024
-- Timeout de petición: 30 segundos
-- Read wait: 2 ms
-- Sequence wait: 6
-- Máximo de peticiones por conexión: 2048
-
-Comprueba que el puerto elegido esté libre antes de instalar. Si Nginx, Apache u otro servicio ya ocupa el puerto 80, selecciona otro puerto.
-
-## Administrar
-
-```bash
-sudo bhttp
-```
-
-El menú permite iniciar, detener, reiniciar, consultar estado y logs, editar puertos, ejecutar self-test y retirar el servicio. La desinstalación conserva el ejecutable y la configuración.
-
-## Huella del binario de referencia
-
-El ejecutable de referencia compartido durante la preparación tenía esta huella SHA256:
+## Huellas SHA-256 publicadas
 
 ```
+superflash-bhttp-server
 6c539261249d79dd49f3ef0564bfd08f4c9bfcef7086eea36d645e027200e039
+
+superflash-bhttp-manager
+65b7bbbedd9c0e52e2fdbd0c9f1d43f7bbad78dc2351ccdace140e46305a481a
 ```
 
-Verifica que el archivo publicado sea exactamente el autorizado antes de usar esa huella. El instalador no descarga automáticamente desde una URL fija ni contiene el ejecutable.
+Los binarios se descargan del Release publicado: https://github.com/luis579/BHTTP-INDEPENDENT-INSTALLER/releases/tag/v1.0.0
