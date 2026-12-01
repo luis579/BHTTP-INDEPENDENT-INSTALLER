@@ -1,59 +1,53 @@
 # Antonio MX - BHTTP Independent Installer
 
-Instalador independiente para VPS Ubuntu/Debian x86_64. Descarga desde el Release oficial los dos binarios originales, verifica sus SHA-256 y configura el servicio systemd.
+Instalador independiente para Ubuntu/Debian x86_64. Descarga los dos ejecutables publicados en el Release v1.0.0 y verifica sus SHA-256 antes de instalarlos.
 
-## Instalación rápida en una VPS nueva
+## Instalación o reinstalación
 
-Ejecuta como root:
+Ejecutar como root:
 
 ```bash
-apt-get update && apt-get install -y curl
 curl -fsSL -o install-bhttp.sh https://raw.githubusercontent.com/luis579/BHTTP-INDEPENDENT-INSTALLER/main/install.sh
 bash install-bhttp.sh
 ```
 
-El instalador descarga automáticamente los assets de la versión `v1.0.0`:
+También puedes repetir exactamente esos dos comandos para reinstalar/actualizar el instalador y los binarios. Si `/etc/bhttp/config` ya existe, se conserva y no vuelve a preguntar los valores iniciales.
 
-- `superflash-bhttp-server`
-- `superflash-bhttp-manager`
-
-Verifica las huellas SHA-256 antes de instalar los binarios. También ejecuta el self-test del motor antes de activar el servicio.
-
-## Requisitos y configuración
-
-- Ubuntu o Debian x86_64/amd64 con systemd.
-- Acceso root.
-- Conexión a Internet para descargar los binarios.
-- Puerto TCP de escucha libre.
-- Servicio SSH disponible en el puerto backend configurado.
-
-Durante la instalación se solicitan:
-- Puerto BHTTP (por defecto 80).
-- Puerto backend SSH (por defecto 22).
-- TTL de sesión (por defecto 180 segundos).
-- Máximo de sesiones (por defecto 1024).
-
-Si el puerto de escucha está ocupado, el instalador se detiene sin cerrar ni modificar el proceso que lo utiliza. Si UFW está activo, intenta permitir únicamente el puerto TCP BHTTP seleccionado.
-
-## Archivos instalados
-
-- Motor: `/usr/local/bin/superflash-bhttp-server`
-- Administrador original: `/usr/local/bin/superflash-bhttp-manager`
-- Menú de administración: `/usr/local/bin/bhttp`
-- Configuración: `/etc/bhttp/config`
-- Servicio systemd: `bhttp.service`
-
-## Administración
+Después de instalar:
 
 ```bash
 bhttp
-systemctl status bhttp --no-pager
-journalctl -u bhttp -f
 ```
 
-El menú permite iniciar, detener, reiniciar y consultar el servicio, ver logs, ejecutar el self-test y abrir el administrador original.
+## Menú de administración
 
-## Huellas SHA-256 publicadas
+1. Desinstalar BHTTP independiente (pide escribir `ELIMINAR`).
+2. Iniciar / reiniciar servicio.
+3. Detener servicio.
+4. Cambiar puerto BHTTP principal.
+5. Cambiar puerto SSH backend.
+6. Agregar puerto BHTTP adicional (crea una unidad systemd independiente).
+7. Eliminar puerto BHTTP adicional.
+8. Ajustar máximo de sesiones.
+9. Reaplicar optimización del servicio BHTTP.
+10. Autoprueba del motor, estado de systemd y puerto principal.
+
+El menú utiliza colores y muestra el estado del servicio.
+
+**Aislamiento:** el instalador solo administra `bhttp.service`, `bhttp-extra-*.service`, `/etc/bhttp` y sus propios ejecutables. No reemplaza ni detiene `superflash-bhttp.service`, SSH, `btun.service`, `btun-secondary.service`, Nginx ni el bot. La opción 9 aplica límites de recursos únicamente a la unidad BHTTP; deliberadamente no cambia parámetros globales de red (`sysctl`) que podrían afectar a otros servicios.
+
+## Rutas propias
+
+- Motor: `/usr/local/bin/superflash-bhttp-server`
+- Administrador original: `/usr/local/bin/superflash-bhttp-manager`
+- Menú: `/usr/local/bin/bhttp`
+- Configuración principal: `/etc/bhttp/config`
+- Unidades adicionales: `/etc/systemd/system/bhttp-extra-PORT.service`
+- Servicio principal: `/etc/systemd/system/bhttp.service`
+
+## Binarios y verificación
+
+Release: https://github.com/luis579/BHTTP-INDEPENDENT-INSTALLER/releases/tag/v1.0.0
 
 ```
 superflash-bhttp-server
@@ -63,4 +57,4 @@ superflash-bhttp-manager
 65b7bbbedd9c0e52e2fdbd0c9f1d43f7bbad78dc2351ccdace140e46305a481a
 ```
 
-Los binarios se descargan del Release publicado: https://github.com/luis579/BHTTP-INDEPENDENT-INSTALLER/releases/tag/v1.0.0
+Requisitos: Ubuntu/Debian x86_64, systemd, acceso root y conexión a Internet. El puerto principal debe estar libre al instalar por primera vez.
