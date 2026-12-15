@@ -79,7 +79,8 @@ ufw_open(){ local p="$1" managed=/etc/bhttp/ufw-managed-ports; if ufw_active; th
  else echo "UFW no está activo; no se modificó el firewall local. Revisa también el firewall del proveedor."; fi; }
 ufw_remove_owned(){ local p="$1" managed=/etc/bhttp/ufw-managed-ports tmp; [[ -f "$managed" ]] || return 0
  if grep -Fxq "$p" "$managed"; then
-  if ufw_active; then ufw --force delete allow "$p/tcp" >/dev/null 2>&1 || echo "Aviso: no se pudo retirar la regla UFW $p/tcp."
+  if command -v ufw >/dev/null 2>&1; then
+   if ! ufw --force delete allow "$p/tcp" >/dev/null 2>&1; then echo "Aviso: no se pudo retirar la regla UFW $p/tcp; se conserva el registro para revisión."; return 0; fi
   fi
   tmp="$(mktemp /etc/bhttp/ufw-managed.XXXX)"; grep -Fxv "$p" "$managed" > "$tmp" || true; chmod 0600 "$tmp"; mv "$tmp" "$managed"
  fi; }
@@ -146,7 +147,7 @@ remove(){
  ufw_remove_owned "$p"
  echo "Instancia BHTTP $p eliminada. No se modificó ningún otro servicio."
 }
-uninstall(){ echo -e "$Y Se eliminará exclusivamente BHTTP independiente.$N"; read -rp "Escribe ELIMINAR: " a; [[ "$a" == ELIMINAR ]] || return; systemctl disable --now bhttp.service 2>/dev/null || true; local f; for f in "$D"/bhttp-extra-*.service; do [[ -e "$f" ]] || continue; systemctl disable --now "$(basename "$f")" 2>/dev/null || true; rm -f "$f"; done; rm -f "$D/bhttp.service"; rm -rf "$D/bhttp.service.d" /etc/bhttp; rm -f /usr/local/bin/superflash-bhttp-server /usr/local/bin/superflash-bhttp-manager /usr/local/bin/bhttp; systemctl daemon-reload; echo "BHTTP propio eliminado. Otros servicios intactos."; exit 0; }
+uninstall(){ echo -e "$Y Se eliminará exclusivamente BHTTP independiente.$N"; read -rp "Escribe ELIMINAR: " a; [[ "$a" == ELIMINAR ]] || return; if [[ -f /etc/bhttp/ufw-managed-ports ]]; then while IFS= read -r p; do [[ "$p" =~ ^[0-9]+$ ]] && ufw_remove_owned "$p"; done < /etc/bhttp/ufw-managed-ports; fi; systemctl disable --now bhttp.service 2>/dev/null || true; local f; for f in "$D"/bhttp-extra-*.service; do [[ -e "$f" ]] || continue; systemctl disable --now "$(basename "$f")" 2>/dev/null || true; rm -f "$f"; done; rm -f "$D/bhttp.service"; rm -rf "$D/bhttp.service.d" /etc/bhttp; rm -f /usr/local/bin/superflash-bhttp-server /usr/local/bin/superflash-bhttp-manager /usr/local/bin/bhttp; systemctl daemon-reload; echo "BHTTP propio eliminado. Otros servicios intactos."; exit 0; }
 optimize(){ mkdir -p "$D/bhttp.service.d"; printf '[Service]\nLimitNOFILE=262144\nTasksMax=8192\nRestartSec=2\n' > "$D/bhttp.service.d/10-performance.conf"; systemctl daemon-reload; systemctl restart bhttp.service; echo "Optimización aplicada solo a bhttp.service; sin cambios globales de red."; }
 dashboard(){
  load || { printf '\n%s\n' "${R}No se pudo leer $F${N}"; return; }
@@ -182,14 +183,18 @@ dashboard(){
  for extra_file in /etc/bhttp/extra-*.conf; do
    [[ -f "$extra_file" ]] || continue
    found=1
-   extra_port="$(. "$extra_file"; printf '%s' "${EXTRA_PORT:-?}")"
-   extra_backend="$(. "$extra_file"; printf '%s' "${EXTRA_BACKEND:-?}")"
-   extra_state="INACTIVO"; extra_pid="—"
+   extra_port="$(. "$extra_file"; printf '%s' "\${EXTRA_PORT:-?}")"
+   extra_backend="$(. "$extra_file"; printf '%s' "\${EXTRA_BACKEND:-?}")"
+   extra_state="INACTIVO"; extra_listener="NO"; extra_firewall="N/A"; extra_pid="0"
    if [[ "$extra_port" =~ ^[0-9]+$ ]]; then
-     ss -H -ltn "sport = :$extra_port" 2>/dev/null | grep -q . && extra_state="ACTIVO"
+     systemctl is-active --quiet "bhttp-extra-$extra_port.service" && extra_state="ACTIVO"
+     ss -H -ltn "sport = :$extra_port" 2>/dev/null | grep -q . && extra_listener="SI"
+     if ufw_active; then
+       ufw status 2>/dev/null | grep -Eq "^[[:space:]]*$extra_port/tcp([[:space:]]|$)" && extra_firewall="ABIERTA" || extra_firewall="SIN REGLA"
+     fi
      extra_pid="$(systemctl show -p MainPID --value "bhttp-extra-$extra_port.service" 2>/dev/null || echo 0)"
    fi
-   printf '  %b%-7s%b -> SSH 127.0.0.1:%-5s | %-8s | PID %s\n' "$Y" "$extra_port" "$N" "$extra_backend" "$extra_state" "$extra_pid"
+   printf '  %b%-7s%b -> SSH 127.0.0.1:%-5s | Servicio: %-8s | Listener: %-3s | UFW: %-9s | PID %s\n' "$Y" "$extra_port" "$N" "$extra_backend" "$extra_state" "$extra_listener" "$extra_firewall" "$extra_pid"
  done
  [[ "$found" == 1 ]] || printf '  %bSin puertos adicionales configurados%b\n' "$Y" "$N"
  printf '%b╠══════════════════════════════ MENÚ ══════════════════════════════════╣%b\n' "$C" "$N"
