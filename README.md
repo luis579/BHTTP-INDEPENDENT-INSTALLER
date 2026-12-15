@@ -36,6 +36,15 @@ El menú utiliza colores y muestra el estado del servicio.
 
 **Aislamiento:** el instalador solo administra `bhttp.service`, `bhttp-extra-*.service`, `/etc/bhttp` y sus propios ejecutables. No reemplaza ni detiene `superflash-bhttp.service`, SSH, `btun.service`, `btun-secondary.service`, Nginx ni el bot. La opción 9 aplica límites de recursos únicamente a la unidad BHTTP; deliberadamente no cambia parámetros globales de red (`sysctl`) que podrían afectar a otros servicios.
 
+
+## Administración segura de puertos adicionales
+
+Cada puerto adicional se ejecuta en su propia unidad `bhttp-extra-PORT.service`. Al agregarlo, el menú valida el rango TCP, evita colisiones con listeners existentes, crea la configuración y la unidad, habilita el inicio automático y comprueba que systemd esté activo y que exista un listener TCP real. Si la comprobación falla, elimina únicamente la instancia que acaba de crear.
+
+Si UFW está instalado y activo, el gestor agrega una regla TCP para el puerto cuando no existe una regla previa y registra únicamente las reglas que él mismo creó. Al eliminar una instancia o desinstalar este BHTTP, retira únicamente las reglas registradas y que todavía muestran la marca `ANTONIO-MX-BHTTP`; la eliminación también especifica esa marca. Si la regla ya no conserva la marca, no borra ninguna regla y limpia el registro obsoleto. Las reglas preexistentes o modificadas por otro administrador no se eliminan. Si UFW no está activo, no cambia el firewall del sistema y lo informa en pantalla.
+
+El panel diferencia el estado de systemd, el listener local y la regla UFW. Un listener activo no garantiza acceso desde Internet: el firewall de la nube/proveedor, el router o las políticas de red externas pueden requerir habilitar el mismo puerto TCP por separado. El gestor no cambia reglas de otros firewalls ni desactiva protecciones globales.
+
 ## Rutas propias
 
 - Motor: `/usr/local/bin/superflash-bhttp-server`
@@ -58,3 +67,8 @@ superflash-bhttp-manager
 ```
 
 Requisitos: Ubuntu/Debian x86_64, systemd, acceso root y conexión a Internet. El puerto principal debe estar libre al instalar por primera vez.
+
+
+## Validación automática
+
+Cada Pull Request ejecuta `bash -n` sobre `install.sh` y sobre el menú BHTTP generado desde el heredoc, además de `git diff --check`. Estas comprobaciones validan sintaxis y formato; antes de producción también se recomienda probar agregar, consultar y eliminar puertos en una VPS de prueba con UFW activo e inactivo.

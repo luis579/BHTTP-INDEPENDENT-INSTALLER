@@ -68,23 +68,97 @@ busy(){ ss -H -ltn "sport = :$1" 2>/dev/null | grep -q .; }
 save(){ local t; t="$(mktemp /etc/bhttp/config.XXXX)"; printf 'BHTTP_PORT=%s\nBACKEND_PORT=%s\nSESSION_TTL=%s\nMAX_SESSIONS=%s\n' "$BHTTP_PORT" "$BACKEND_PORT" "$SESSION_TTL" "$MAX_SESSIONS" > "$t"; chmod 0600 "$t"; mv "$t" "$F"; }
 pause(){ echo; read -rp "Enter para continuar..." _ || true; }
 change(){ load || return; local k="$1" v; read -rp "Nuevo valor: " v; case "$k" in main) valid "$v" || { echo "Puerto inválido"; return; }; [[ "$v" == "$BHTTP_PORT" ]] && return; busy "$v" && { echo "Puerto ocupado"; return; }; BHTTP_PORT="$v";; backend) valid "$v" || { echo "Puerto inválido"; return; }; BACKEND_PORT="$v";; sessions) [[ "$v" =~ ^[0-9]+$ ]] && (( v > 0 )) || { echo "Valor inválido"; return; }; MAX_SESSIONS="$v";; esac; save; systemctl restart bhttp.service; echo "Aplicado."; }
-add(){ load || return; local p; read -rp "Puerto adicional: " p; valid "$p" || { echo "Puerto inválido"; return; }; [[ "$p" != "$BHTTP_PORT" && ! -e "/etc/bhttp/extra-$p.conf" ]] || { echo "Ya existe"; return; }; busy "$p" && { echo "Puerto ocupado"; return; }; printf 'EXTRA_PORT=%s\nEXTRA_BACKEND=%s\nSESSION_TTL=%s\nMAX_SESSIONS=%s\n' "$p" "$BACKEND_PORT" "$SESSION_TTL" "$MAX_SESSIONS" > "/etc/bhttp/extra-$p.conf"; chmod 0600 "/etc/bhttp/extra-$p.conf"; cat > "$D/bhttp-extra-$p.service" <<EXTRA
+ufw_active(){ command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; }
+ufw_open(){ local p="$1" managed=/etc/bhttp/ufw-managed-ports; if ufw_active; then
+ if ufw status 2>/dev/null | grep -Eq "^[[:space:]]*$p/tcp([[:space:]]|$)"; then
+  echo "UFW: ya existía una regla TCP para $p; se conserva."
+ elif ufw allow "$p/tcp" comment 'ANTONIO-MX-BHTTP' >/dev/null; then
+  install -d -m 0755 /etc/bhttp; touch "$managed"; grep -Fxq "$p" "$managed" 2>/dev/null || printf '%s\n' "$p" >> "$managed"
+  echo "UFW: regla TCP $p agregada y registrada."
+ else echo "AVISO: no se pudo agregar la regla UFW para $p."; fi
+ else echo "UFW no está activo; no se modificó el firewall local. Revisa también el firewall del proveedor."; fi; }
+ufw_remove_owned(){ local p="$1" managed=/etc/bhttp/ufw-managed-ports tmp
+ [[ -f "$managed" ]] || return 0
+ if grep -Fxq "$p" "$managed"; then
+  if ufw_active; then
+   # Nunca borrar una regla TCP genérica: exigir que conserve nuestra marca.
+   if ufw status 2>/dev/null | grep -Eq "^[[:space:]]*${p}/tcp[[:space:]].*# ANTONIO-MX-BHTTP([[:space:]]|$)"; then
+    if ! ufw --force delete allow "$p/tcp" comment 'ANTONIO-MX-BHTTP' >/dev/null 2>&1; then
+     echo "Aviso: no se pudo retirar la regla UFW propia $p/tcp; se conserva el registro."; return 0
+    fi
+   else
+    echo "UFW: no se encontró la regla marcada como propia para $p; no se borró ninguna regla."
+   fi
+  fi
+  tmp="$(mktemp /etc/bhttp/ufw-managed.XXXX)"
+  grep -Fxv "$p" "$managed" > "$tmp" || true
+  chmod 0600 "$tmp"; mv "$tmp" "$managed"
+ fi
+}
+add(){
+ load || return
+ local p unit conf tmp i
+ read -rp "Puerto adicional: " p
+ valid "$p" || { echo "Puerto inválido (1-65535)."; return; }
+ [[ "$p" != "$BHTTP_PORT" && ! -e "/etc/bhttp/extra-$p.conf" && ! -e "$D/bhttp-extra-$p.service" ]] || { echo "Ese puerto ya está configurado."; return; }
+ busy "$p" && { echo "Puerto TCP $p ocupado; no se modificó el proceso que lo utiliza."; return; }
+ conf="/etc/bhttp/extra-$p.conf"; unit="$D/bhttp-extra-$p.service"
+ tmp="$(mktemp /etc/bhttp/extra-$p.conf.XXXX)"
+ printf 'EXTRA_PORT=%s\nEXTRA_BACKEND=%s\nSESSION_TTL=%s\nMAX_SESSIONS=%s\n' "$p" "$BACKEND_PORT" "$SESSION_TTL" "$MAX_SESSIONS" > "$tmp"
+ chmod 0600 "$tmp"; mv "$tmp" "$conf"
+ cat > "$unit" <<EXTRA
 [Unit]
 Description=Antonio MX BHTTP adicional $p
 After=network-online.target
+Wants=network-online.target
 [Service]
 Type=simple
-EnvironmentFile=/etc/bhttp/extra-$p.conf
+EnvironmentFile=$conf
 ExecStart=/usr/local/bin/superflash-bhttp-server --listen 0.0.0.0 --port \$EXTRA_PORT --backend-host 127.0.0.1 --backend-port \$EXTRA_BACKEND --session-ttl \$SESSION_TTL --max-sessions \$MAX_SESSIONS --request-timeout 30 --read-wait-ms 2 --sequence-wait 6 --max-requests-per-conn 2048
 Restart=always
 RestartSec=2
+TimeoutStopSec=15
+KillSignal=SIGTERM
 LimitNOFILE=262144
+TasksMax=8192
 [Install]
 WantedBy=multi-user.target
 EXTRA
-systemctl daemon-reload; systemctl enable --now "bhttp-extra-$p.service"; echo "Puerto adicional activado."; }
-remove(){ local p; read -rp "Puerto adicional a eliminar: " p; [[ "$p" =~ ^[0-9]+$ && -e "$D/bhttp-extra-$p.service" ]] || { echo "No existe"; return; }; systemctl disable --now "bhttp-extra-$p.service" 2>/dev/null || true; rm -f "$D/bhttp-extra-$p.service" "/etc/bhttp/extra-$p.conf"; systemctl daemon-reload; echo "Eliminado."; }
-uninstall(){ echo -e "$Y Se eliminará exclusivamente BHTTP independiente.$N"; read -rp "Escribe ELIMINAR: " a; [[ "$a" == ELIMINAR ]] || return; systemctl disable --now bhttp.service 2>/dev/null || true; local f; for f in "$D"/bhttp-extra-*.service; do [[ -e "$f" ]] || continue; systemctl disable --now "$(basename "$f")" 2>/dev/null || true; rm -f "$f"; done; rm -f "$D/bhttp.service"; rm -rf "$D/bhttp.service.d" /etc/bhttp; rm -f /usr/local/bin/superflash-bhttp-server /usr/local/bin/superflash-bhttp-manager /usr/local/bin/bhttp; systemctl daemon-reload; echo "BHTTP propio eliminado. Otros servicios intactos."; exit 0; }
+ chmod 0644 "$unit"
+ systemctl daemon-reload
+ systemctl reset-failed "bhttp-extra-$p.service" 2>/dev/null || true
+ if ! systemctl enable --now "bhttp-extra-$p.service"; then
+  echo "ERROR: systemd no pudo iniciar BHTTP en el puerto $p."
+  journalctl -u "bhttp-extra-$p.service" -n 30 --no-pager 2>/dev/null || true
+  systemctl disable --now "bhttp-extra-$p.service" 2>/dev/null || true
+  rm -f "$unit" "$conf"; systemctl daemon-reload; return 1
+ fi
+ for i in 1 2 3 4 5; do
+  if systemctl is-active --quiet "bhttp-extra-$p.service" && ss -H -ltn "sport = :$p" 2>/dev/null | grep -q .; then break; fi
+  sleep 1
+ done
+ if ! systemctl is-active --quiet "bhttp-extra-$p.service" || ! ss -H -ltn "sport = :$p" 2>/dev/null | grep -q .; then
+  echo "ERROR: no se confirmó el listener TCP $p; se revierte esta instancia."
+  journalctl -u "bhttp-extra-$p.service" -n 30 --no-pager 2>/dev/null || true
+  systemctl disable --now "bhttp-extra-$p.service" 2>/dev/null || true
+  rm -f "$unit" "$conf"; systemctl daemon-reload; return 1
+ fi
+ echo "BHTTP adicional: servicio ACTIVO y listener TCP $p confirmado."
+ ufw_open "$p"
+ echo "Destino: 127.0.0.1:$BACKEND_PORT | Inicio automático: habilitado."
+ echo "El firewall externo del proveedor puede requerir una regla TCP $p."
+}
+remove(){
+ local p
+ read -rp "Puerto adicional a eliminar: " p
+ [[ "$p" =~ ^[0-9]+$ && -e "$D/bhttp-extra-$p.service" ]] || { echo "No existe esa instancia BHTTP adicional."; return; }
+ systemctl disable --now "bhttp-extra-$p.service" 2>/dev/null || true
+ rm -f "$D/bhttp-extra-$p.service" "/etc/bhttp/extra-$p.conf"
+ systemctl daemon-reload
+ ufw_remove_owned "$p"
+ echo "Instancia BHTTP $p eliminada. No se modificó ningún otro servicio."
+}
+uninstall(){ echo -e "$Y Se eliminará exclusivamente BHTTP independiente.$N"; read -rp "Escribe ELIMINAR: " a; [[ "$a" == ELIMINAR ]] || return; if [[ -f /etc/bhttp/ufw-managed-ports ]]; then while IFS= read -r p; do [[ "$p" =~ ^[0-9]+$ ]] && ufw_remove_owned "$p"; done < /etc/bhttp/ufw-managed-ports; fi; systemctl disable --now bhttp.service 2>/dev/null || true; local f; for f in "$D"/bhttp-extra-*.service; do [[ -e "$f" ]] || continue; systemctl disable --now "$(basename "$f")" 2>/dev/null || true; rm -f "$f"; done; rm -f "$D/bhttp.service"; rm -rf "$D/bhttp.service.d" /etc/bhttp; rm -f /usr/local/bin/superflash-bhttp-server /usr/local/bin/superflash-bhttp-manager /usr/local/bin/bhttp; systemctl daemon-reload; echo "BHTTP propio eliminado. Otros servicios intactos."; exit 0; }
 optimize(){ mkdir -p "$D/bhttp.service.d"; printf '[Service]\nLimitNOFILE=262144\nTasksMax=8192\nRestartSec=2\n' > "$D/bhttp.service.d/10-performance.conf"; systemctl daemon-reload; systemctl restart bhttp.service; echo "Optimización aplicada solo a bhttp.service; sin cambios globales de red."; }
 dashboard(){
  load || { printf '\n%s\n' "${R}No se pudo leer $F${N}"; return; }
@@ -122,12 +196,16 @@ dashboard(){
    found=1
    extra_port="$(. "$extra_file"; printf '%s' "${EXTRA_PORT:-?}")"
    extra_backend="$(. "$extra_file"; printf '%s' "${EXTRA_BACKEND:-?}")"
-   extra_state="INACTIVO"; extra_pid="—"
+   extra_state="INACTIVO"; extra_listener="NO"; extra_firewall="N/A"; extra_pid="0"
    if [[ "$extra_port" =~ ^[0-9]+$ ]]; then
-     ss -H -ltn "sport = :$extra_port" 2>/dev/null | grep -q . && extra_state="ACTIVO"
+     systemctl is-active --quiet "bhttp-extra-$extra_port.service" && extra_state="ACTIVO"
+     ss -H -ltn "sport = :$extra_port" 2>/dev/null | grep -q . && extra_listener="SI"
+     if ufw_active; then
+       ufw status 2>/dev/null | grep -Eq "^[[:space:]]*$extra_port/tcp([[:space:]]|$)" && extra_firewall="ABIERTA" || extra_firewall="SIN REGLA"
+     fi
      extra_pid="$(systemctl show -p MainPID --value "bhttp-extra-$extra_port.service" 2>/dev/null || echo 0)"
    fi
-   printf '  %b%-7s%b -> SSH 127.0.0.1:%-5s | %-8s | PID %s\n' "$Y" "$extra_port" "$N" "$extra_backend" "$extra_state" "$extra_pid"
+   printf '  %b%-7s%b -> SSH 127.0.0.1:%-5s | Servicio: %-8s | Listener: %-3s | UFW: %-9s | PID %s\n' "$Y" "$extra_port" "$N" "$extra_backend" "$extra_state" "$extra_listener" "$extra_firewall" "$extra_pid"
  done
  [[ "$found" == 1 ]] || printf '  %bSin puertos adicionales configurados%b\n' "$Y" "$N"
  printf '%b╠══════════════════════════════ MENÚ ══════════════════════════════════╣%b\n' "$C" "$N"
