@@ -183,8 +183,8 @@ dashboard(){
  for extra_file in /etc/bhttp/extra-*.conf; do
    [[ -f "$extra_file" ]] || continue
    found=1
-   extra_port="$(. "$extra_file"; printf '%s' "\${EXTRA_PORT:-?}")"
-   extra_backend="$(. "$extra_file"; printf '%s' "\${EXTRA_BACKEND:-?}")"
+   extra_port="$(. "$extra_file"; printf '%s' "${EXTRA_PORT:-?}")"
+   extra_backend="$(. "$extra_file"; printf '%s' "${EXTRA_BACKEND:-?}")"
    extra_state="INACTIVO"; extra_listener="NO"; extra_firewall="N/A"; extra_pid="0"
    if [[ "$extra_port" =~ ^[0-9]+$ ]]; then
      systemctl is-active --quiet "bhttp-extra-$extra_port.service" && extra_state="ACTIVO"
