@@ -1,0 +1,32 @@
+name: Validar instalador BHTTP
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - fix/extra-ports-firewall-validation
+
+permissions:
+  contents: read
+
+jobs:
+  bash-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+      - name: Validar sintaxis del instalador
+        run: bash -n install.sh
+      - name: Validar sintaxis del menú BHTTP generado
+        shell: bash
+        run: |
+          awk '
+            /^cat > "\$B\/bhttp" <<'\''MENU'\''$/ { extracting=1; next }
+            extracting && /^MENU$/ { extracting=0; found=1; exit }
+            extracting { print }
+            END { if (!found) exit 1 }
+          ' install.sh > /tmp/bhttp-menu.sh
+          bash -n /tmp/bhttp-menu.sh
+      - name: Revisar espacios y conflictos de formato
+        run: git diff --check
