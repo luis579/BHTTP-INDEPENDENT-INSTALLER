@@ -77,13 +77,24 @@ ufw_open(){ local p="$1" managed=/etc/bhttp/ufw-managed-ports; if ufw_active; th
   echo "UFW: regla TCP $p agregada y registrada."
  else echo "AVISO: no se pudo agregar la regla UFW para $p."; fi
  else echo "UFW no está activo; no se modificó el firewall local. Revisa también el firewall del proveedor."; fi; }
-ufw_remove_owned(){ local p="$1" managed=/etc/bhttp/ufw-managed-ports tmp; [[ -f "$managed" ]] || return 0
+ufw_remove_owned(){ local p="$1" managed=/etc/bhttp/ufw-managed-ports tmp
+ [[ -f "$managed" ]] || return 0
  if grep -Fxq "$p" "$managed"; then
-  if command -v ufw >/dev/null 2>&1; then
-   if ! ufw --force delete allow "$p/tcp" >/dev/null 2>&1; then echo "Aviso: no se pudo retirar la regla UFW $p/tcp; se conserva el registro para revisión."; return 0; fi
+  if ufw_active; then
+   # Nunca borrar una regla TCP genérica: exigir que conserve nuestra marca.
+   if ufw status 2>/dev/null | grep -Eq "^[[:space:]]*${p}/tcp[[:space:]].*# ANTONIO-MX-BHTTP([[:space:]]|$)"; then
+    if ! ufw --force delete allow "$p/tcp" comment 'ANTONIO-MX-BHTTP' >/dev/null 2>&1; then
+     echo "Aviso: no se pudo retirar la regla UFW propia $p/tcp; se conserva el registro."; return 0
+    fi
+   else
+    echo "UFW: no se encontró la regla marcada como propia para $p; no se borró ninguna regla."
+   fi
   fi
-  tmp="$(mktemp /etc/bhttp/ufw-managed.XXXX)"; grep -Fxv "$p" "$managed" > "$tmp" || true; chmod 0600 "$tmp"; mv "$tmp" "$managed"
- fi; }
+  tmp="$(mktemp /etc/bhttp/ufw-managed.XXXX)"
+  grep -Fxv "$p" "$managed" > "$tmp" || true
+  chmod 0600 "$tmp"; mv "$tmp" "$managed"
+ fi
+}
 add(){
  load || return
  local p unit conf tmp i
